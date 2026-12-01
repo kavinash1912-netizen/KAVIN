@@ -14,6 +14,31 @@ public class MainActivity extends Activity {
     private TextView battery, capacity, motion;
     private int stored, charge = 78;
     private View held;
+    private Button manualButton, autoButton;
+    private boolean automatic;
+    private final android.os.Handler timer = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable demoPickup = new Runnable() {
+        public void run() {
+            if (!automatic) return;
+            stored = Math.min(30, stored + 1);
+            update();
+            if (stored == 30) {
+                stop();
+                motion.setText("Demo bin full · stopped");
+            } else {
+                motion.setText("Auto drive · searching for next shuttlecock");
+                timer.postDelayed(this, 3000);
+            }
+        }
+    };
+    private void startAuto() {
+        stop();
+        if (stored == 30) { motion.setText("Empty the demo bin to resume"); return; }
+        automatic = true;
+        autoButton.setEnabled(false);
+        motion.setText("Auto drive · simulated collection");
+        timer.postDelayed(demoPickup, 3000);
+    }
     private WebView robot;
     private final int green = Color.rgb(19, 78, 59);
 
@@ -42,7 +67,16 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        row.addView(b, new LinearLayout.LayoutParams(0, dp(58), 1));
+        b.setTextSize(15);
+        b.setTextColor(android.graphics.Color.WHITE);
+        android.graphics.drawable.GradientDrawable face = new android.graphics.drawable.GradientDrawable();
+        face.setCornerRadius(dp(14));
+        face.setColor(text.equals("Stop") ? 0xff963f35 : green);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x55ffffff),face,null));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(52), 1);
+        params.setMargins(dp(3),dp(3),dp(3),dp(3));
+        row.addView(b, params);
         return b;
     }
 
@@ -58,6 +92,9 @@ public class MainActivity extends Activity {
     }
 
     private void stop() {
+        automatic = false;
+        timer.removeCallbacks(demoPickup);
+        if (autoButton != null) autoButton.setEnabled(true);
         held = null;
         if (motion != null) motion.setText("Stopped");
     }
@@ -67,7 +104,7 @@ public class MainActivity extends Activity {
         b.setOnTouchListener((v,e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    if (held == null) { held = v; motion.setText("Demo drive · " + name); }
+                    if (held == null) { stop(); held = v; motion.setText("Demo drive · " + name); }
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
@@ -92,7 +129,13 @@ public class MainActivity extends Activity {
         battery = label("", 24);
         capacity = label("", 24);
         update();
-        label("Manual drive", 20);
+        label("Drive mode", 20);
+        LinearLayout modes = row();
+        manualButton = button(modes, "Manual drive");
+        autoButton = button(modes, "Auto drive");
+        manualButton.setOnClickListener(v -> stop());
+        autoButton.setOnClickListener(v -> startAuto());
+        label("Hold a direction for manual control", 15);
         direction(row(), "Forward");
         LinearLayout middle = row();
         direction(middle, "Left");
@@ -133,7 +176,14 @@ public class MainActivity extends Activity {
         robot.setWebViewClient(new WebViewClient());
         robot.getSettings().setJavaScriptEnabled(true);
         robot.getSettings().setAllowFileAccess(false);
-        setContentView(robot);
+        LinearLayout live = new LinearLayout(this);
+        live.setOrientation(LinearLayout.VERTICAL);
+        TextView mode = new TextView(this);
+        mode.setPadding(dp(16),dp(8),dp(16),dp(8));
+        mode.setText("Manual drive  ·  Auto drive requires robot navigation firmware");
+        live.addView(mode);
+        live.addView(robot, new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(live);
         robot.loadUrl("http://" + address + ":8765/drive");
     }
 
@@ -150,6 +200,7 @@ public class MainActivity extends Activity {
         if (robot == null) { super.onBackPressed(); return; }
         WebView old = robot;
         robot = null;
+        ((android.view.ViewGroup)old.getParent()).removeView(old);
         dashboard();
         old.destroy();
     }
