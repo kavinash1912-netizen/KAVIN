@@ -20,6 +20,7 @@ public class MainActivity extends Activity {
     private WebView dashboard, controller;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private boolean active;
+    private final ExecutorService commands = Executors.newSingleThreadExecutor();
 
     private boolean valid(String ip) {
         return ip.matches("[0-9.]+") && android.util.Patterns.IP_ADDRESS.matcher(ip).matches();
@@ -80,6 +81,32 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> { if (dashboard != null) dashboard.evaluateJavascript(script,null); });
             });
         }
+        @JavascriptInterface public void command(String ip, int id, String action, String direction, int speed, boolean brush) {
+            if (!valid(ip) || commands.isShutdown()) return;
+            if (!action.matches("manual|state|stop_all") || !direction.matches("stop|forward|reverse|left|right")) return;
+            commands.execute(() -> {
+                boolean ok = false;
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection)new URL("http://" + ip + ":8765/control").openConnection();
+                    c.setRequestMethod("POST"); c.setDoOutput(true);
+                    c.setInstanceFollowRedirects(false);
+                    c.setConnectTimeout(500); c.setReadTimeout(500);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    JSONObject data = new JSONObject();
+                    data.put("action",action); data.put("direction",direction);
+                    data.put("speed",Math.max(0,Math.min(100,speed))); data.put("brush",brush);
+                    try (java.io.OutputStream out = c.getOutputStream()) { out.write(data.toString().getBytes("UTF-8")); }
+                    if(c.getResponseCode()==200) {
+                        try (BufferedReader in = new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))) {
+                            String line=in.readLine(); if(line!=null && line.length()<4096) ok=new JSONObject(line).optBoolean("ok",false);
+                        }
+                    }
+                } catch(Exception ignored) {} finally { if(c!=null)c.disconnect(); }
+                final String script="window.onCommand("+id+","+ok+",'"+action+"')";
+                runOnUiThread(() -> { if(dashboard!=null) dashboard.evaluateJavascript(script,null); });
+            });
+        }
         @JavascriptInterface public void openController(String ip) {
             if (valid(ip)) runOnUiThread(() -> { if (active && controller == null) showController(ip); });
         }
@@ -101,7 +128,7 @@ public class MainActivity extends Activity {
         controller.loadUrl("http://" + ip + ":8765/drive");
     }
     @Override public void onBackPressed() {
-        if (controller == null) { super.onBackPressed(); return; }
+        if (controller == null) { dashboard.evaluateJavascript("window.dashboardBack && window.dashboardBack()", value -> { if (!"true".equals(value)) super.onBackPressed(); }); return; }
         controller.evaluateJavascript("if(typeof stop==='function')stop()",null);
         ((LinearLayout)controller.getParent()).removeView(controller);
         controller.destroy();
@@ -121,6 +148,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         network.shutdownNow();
+        commands.shutdown();
         if(controller != null) controller.destroy();
         dashboard.removeJavascriptInterface("Robot");
         dashboard.destroy(); dashboard=null;
