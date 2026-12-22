@@ -1,0 +1,20 @@
+workflows:
+  android-demo:
+    name: Shuttle Control APK
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Install pinned Gradle
+        script: |
+          set -eu
+          url=https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          curl -fsSL --retry 3 "$url" -o /tmp/gradle.zip
+          digest=$(curl -fsSL "$url.sha256")
+          echo "$digest  /tmp/gradle.zip" | shasum -a 256 -c -
+          unzip -q /tmp/gradle.zip -d /tmp/shuttle-tools
+      - name: Build installable Android APK
+        script: /tmp/shuttle-tools/gradle-8.9/bin/gradle :app:assembleDebug --no-daemon
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
